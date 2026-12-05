@@ -33,7 +33,7 @@ local Title = Instance.new("TextButton", Frame)
 Title.AutoButtonColor = false
 Title.Size = UDim2.new(1, 0, 0, 30)
 Title.BackgroundTransparency = 1
-Title.Text = "INSTANT AIMLOCK V2.4"
+Title.Text = "INSTANT AIMLOCK V2.5"
 Title.TextColor3 = Color3.fromRGB(170, 130, 255)
 Title.TextSize = 16
 
@@ -89,6 +89,7 @@ local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local AutoKenEnabled = true
 local CheckKen
+local ResetKenAttempt
 
 local KenToggle = Instance.new("TextButton", Frame)
 KenToggle.Size = UDim2.new(1, -16, 0, 30)
@@ -99,6 +100,7 @@ KenToggle.Text = "AUTO ISTINTO: ON"
 Instance.new("UICorner", KenToggle)
 KenToggle.Activated:Connect(function()
     AutoKenEnabled = not AutoKenEnabled
+    if ResetKenAttempt then ResetKenAttempt() end
     if CheckKen then CheckKen() end
     KenToggle.Text = AutoKenEnabled and "AUTO ISTINTO: ON" or "AUTO ISTINTO: OFF"
     KenToggle.BackgroundColor3 = AutoKenEnabled and Color3.fromRGB(25, 150, 80) or Color3.fromRGB(150, 40, 45)
@@ -116,7 +118,7 @@ local Moved = false
 local function SetExpanded(value)
     Expanded = value
     Frame.Size = UDim2.fromOffset(Expanded and 220 or 124, Expanded and 217 or 34)
-    Title.Text = Expanded and "AIMLOCK V2.4 [-]" or "AIMLOCK [+]"
+    Title.Text = Expanded and "AIMLOCK V2.5 [-]" or "AIMLOCK [+]"
     for _, item in ipairs({Status, Toggle, InstinctStatus, KenToggle, Close}) do
         item.Visible = Expanded
     end
@@ -182,21 +184,90 @@ local function SetKenStatus(message)
     end
 end
 
--- Reactive controller; no fixed wait before the first activation.
+-- Multiple activation paths, with confirmation before another toggle.
 local kenConnections = {}
-local lastCharacter = nil
+local lastCharacter
 local nextAttempt = 0
 local attempts = 0
 local alive = true
+local wasActive = false
+local inFlight = false
+local lastMethod = ""
+local lastError = ""
+local CAS = game:GetService("ContextActionService")
 
 local function Track(connection)
     table.insert(kenConnections, connection)
 end
 
-local function ResetKenAttempt()
+ResetKenAttempt = function()
     nextAttempt = 0
     attempts = 0
+    lastMethod = ""
+    lastError = ""
 end
+
+local function IsKenActive(character)
+    if CollectionService:HasTag(character, "Ken") then
+        return true, "Ken"
+    end
+    local screen = PG:FindFirstChild("ScreenGui")
+    local effect = screen and screen:FindFirstChild("ImageLabel")
+    if screen and screen:IsA("ScreenGui") and screen.Enabled
+        and effect and effect:IsA("ImageLabel") and effect.Visible then
+        return true, "HUD"
+    end
+    return false
+end
+
+local function TryMobileAction()
+    if not UIS.TouchEnabled or type(firesignal) ~= "function" then
+        error("azione touch non supportata")
+    end
+    local candidate
+    for name, info in pairs(CAS:GetAllBoundActionInfo()) do
+        local lower = string.lower(name)
+        local match = lower == "ken" or lower == "instinct"
+            or lower == "observation" or lower == "observationhaki"
+            or lower == "kenhaki" or lower == "toggleinstinct"
+            or lower == "toggleken"
+        if match then
+            local button = CAS:GetButton(name)
+            if button and button:IsA("GuiButton") and button.Visible then
+                if candidate and candidate ~= button then
+                    error("azione touch ambigua")
+                end
+                candidate = button
+            end
+        end
+    end
+    if not candidate then error("azione touch non trovata") end
+    firesignal(candidate.Activated)
+end
+
+local methods = {
+    {name = "Touch", run = TryMobileAction},
+    {name = "CommE", run = function()
+        local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+        local remote = remotes and remotes:FindFirstChild("CommE")
+        if not remote or not remote:IsA("RemoteEvent") then
+            error("CommE assente")
+        end
+        remote:FireServer("Ken", true)
+    end},
+    {name = "VirtualUser", run = function()
+        local vu = game:GetService("VirtualUser")
+        vu:CaptureController()
+        vu:SetKeyDown("0x65")
+        vu:SetKeyUp("0x65")
+    end},
+    {name = "Tasto E", run = function()
+        local vim = game:GetService("VirtualInputManager")
+        vim:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+        RunService.Heartbeat:Wait()
+        vim:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+    end},
+}
 
 CheckKen = function()
     if not alive or not GUI.Parent then return end
@@ -208,6 +279,7 @@ CheckKen = function()
     local character = LP.Character
     if character ~= lastCharacter then
         lastCharacter = character
+        wasActive = false
         ResetKenAttempt()
     end
     if not character or not GetRoot(LP) then
@@ -215,51 +287,59 @@ CheckKen = function()
         return
     end
 
-    if CollectionService:HasTag(character, "Ken") then
+    local active, source = IsKenActive(character)
+    if active then
+        if not wasActive then ResetKenAttempt() end
+        wasActive = true
+        SetKenStatus("Istinto: ATTIVO (" .. source .. ")")
+        return
+    end
+    if wasActive then
+        wasActive = false
         ResetKenAttempt()
-        SetKenStatus("Istinto: ATTIVO")
+    end
+    if inFlight or UIS:GetFocusedTextBox() or os.clock() < nextAttempt then
         return
     end
 
-    local now = os.clock()
-    if now < nextAttempt then return end
-
-    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-    local remote = remotes and remotes:FindFirstChild("CommE")
-    if not remote or not remote:IsA("RemoteEvent") then
-        nextAttempt = now + 0.5
-        SetKenStatus("Istinto: remoto non disponibile")
-        return
-    end
-
-    -- Bound retries when the server does not confirm activation.
+    -- Try one method at a time; don't toggle again while waiting for confirmation.
+    local method = methods[(attempts % #methods) + 1]
     attempts = attempts + 1
-    nextAttempt = now + (attempts <= 4 and 0.25 or 0.5)
-
-    local ok = pcall(function()
-        remote:FireServer("Ken", true)
+    lastMethod = method.name
+    inFlight = true
+    local thisAttempt = attempts
+    task.spawn(function()
+        local ok, err = pcall(method.run)
+        inFlight = false
+        if not alive or not GUI.Parent or LP.Character ~= character or not AutoKenEnabled then
+            return
+        end
+        if IsKenActive(character) then
+            CheckKen()
+            return
+        end
+        if ok then
+            nextAttempt = os.clock() + 1.5
+            SetKenStatus("Istinto: " .. method.name .. " #" .. thisAttempt .. " / attesa")
+        else
+            lastError = tostring(err)
+            warn("[AimLock Ken] " .. method.name .. ": " .. lastError)
+            nextAttempt = os.clock() + 0.1
+            SetKenStatus("Istinto: " .. method.name .. " non disponibile")
+        end
     end)
-    SetKenStatus(ok and "Istinto: attesa conferma" or "Istinto: errore invio")
 end
 
 Track(CollectionService:GetInstanceAddedSignal("Ken"):Connect(function(instance)
-    if instance == LP.Character then
-        CheckKen()
-    end
+    if instance == LP.Character then CheckKen() end
 end))
-
 Track(CollectionService:GetInstanceRemovedSignal("Ken"):Connect(function(instance)
-    if instance == LP.Character then
-        ResetKenAttempt()
-        CheckKen()
-    end
+    if instance == LP.Character then CheckKen() end
 end))
-
 Track(LP.CharacterAdded:Connect(function()
     ResetKenAttempt()
     CheckKen()
 end))
-
 Track(RunService.Heartbeat:Connect(CheckKen))
 
 GUI.Destroying:Connect(function()
