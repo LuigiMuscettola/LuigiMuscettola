@@ -1,5 +1,6 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
 
 local LP = Players.LocalPlayer
 local PG = LP:WaitForChild("PlayerGui")
@@ -20,7 +21,7 @@ GUI.ResetOnSpawn = false
 GUI.Parent = PG
 
 local Frame = Instance.new("Frame", GUI)
-Frame.Size = UDim2.fromOffset(220, 150)
+Frame.Size = UDim2.fromOffset(220, 181)
 Frame.Position = UDim2.new(1, -235, 0.3, 0)
 Frame.BackgroundColor3 = Color3.fromRGB(18, 18, 25)
 
@@ -29,7 +30,7 @@ Instance.new("UICorner", Frame)
 local Title = Instance.new("TextLabel", Frame)
 Title.Size = UDim2.new(1, 0, 0, 30)
 Title.BackgroundTransparency = 1
-Title.Text = "INSTANT AIMLOCK V2.0"
+Title.Text = "INSTANT AIMLOCK V2.1"
 Title.TextColor3 = Color3.fromRGB(170, 130, 255)
 Title.TextSize = 16
 
@@ -52,7 +53,7 @@ Instance.new("UICorner", Toggle)
 
 local Close = Instance.new("TextButton", Frame)
 Close.Size = UDim2.new(1, -16, 0, 30)
-Close.Position = UDim2.fromOffset(8, 112)
+Close.Position = UDim2.fromOffset(8, 143)
 Close.BackgroundColor3 = Color3.fromRGB(40, 40, 55)
 Close.TextColor3 = Color3.new(1, 1, 1)
 Close.Text = "CHIUDI"
@@ -70,6 +71,47 @@ local function GetRoot(Player)
     end
 
     return Character:FindFirstChild("HumanoidRootPart")
+end
+
+local InstinctStatus = Instance.new("TextLabel", Frame)
+InstinctStatus.Size = UDim2.new(1, -12, 0, 30)
+InstinctStatus.Position = UDim2.fromOffset(6, 108)
+InstinctStatus.BackgroundTransparency = 1
+InstinctStatus.TextColor3 = Color3.fromRGB(180, 190, 220)
+InstinctStatus.TextSize = 12
+InstinctStatus.TextWrapped = true
+InstinctStatus.Text = "Istinto: in attesa"
+
+local AttemptedCharacter = nil
+
+local function AutoInstinct()
+    local Character = LP.Character
+    if not Character or Character == AttemptedCharacter then return end
+    if not GetRoot(LP) or UIS:GetFocusedTextBox() then return end
+    AttemptedCharacter = Character
+
+    task.spawn(function()
+        if not Enabled or not GUI.Parent or LP.Character ~= Character then
+            if AttemptedCharacter == Character then
+                AttemptedCharacter = nil
+            end
+            return
+        end
+
+        local ok, err = pcall(function()
+            local vim = game:GetService("VirtualInputManager")
+            vim:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+            RunService.Heartbeat:Wait()
+            vim:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+        end)
+
+        if not GUI.Parent then return end
+        InstinctStatus.Text = ok and "Istinto: E inviato"
+            or "Istinto: input non supportato"
+        if not ok then
+            warn("[InstantAimLock] Auto Instinct: " .. tostring(err))
+        end
+    end)
 end
 
 local function GetNearestTarget()
@@ -128,6 +170,8 @@ RunService:BindToRenderStep(
     Enum.RenderPriority.Camera.Value + 1,
     function()
         if not Enabled then return end
+
+        AutoInstinct()
 
         local Target, Root, Distance = GetNearestTarget()
         local Camera = workspace.CurrentCamera
