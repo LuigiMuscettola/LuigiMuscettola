@@ -1,5 +1,6 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
 
 local LP = Players.LocalPlayer
 local PG = LP:WaitForChild("PlayerGui")
@@ -21,15 +22,18 @@ GUI.Parent = PG
 
 local Frame = Instance.new("Frame", GUI)
 Frame.Size = UDim2.fromOffset(220, 217)
-Frame.Position = UDim2.new(1, -235, 0.3, 0)
+Frame.AnchorPoint = Vector2.new(0.5, 0)
+Frame.Position = UDim2.new(0.5, 0, 0, 8)
+Frame.ClipsDescendants = true
 Frame.BackgroundColor3 = Color3.fromRGB(18, 18, 25)
 
 Instance.new("UICorner", Frame)
 
-local Title = Instance.new("TextLabel", Frame)
+local Title = Instance.new("TextButton", Frame)
+Title.AutoButtonColor = false
 Title.Size = UDim2.new(1, 0, 0, 30)
 Title.BackgroundTransparency = 1
-Title.Text = "INSTANT AIMLOCK V2.2"
+Title.Text = "INSTANT AIMLOCK V2.3"
 Title.TextColor3 = Color3.fromRGB(170, 130, 255)
 Title.TextSize = 16
 
@@ -97,6 +101,78 @@ KenToggle.Activated:Connect(function()
     AutoKenEnabled = not AutoKenEnabled
     KenToggle.Text = AutoKenEnabled and "AUTO ISTINTO: ON" or "AUTO ISTINTO: OFF"
     KenToggle.BackgroundColor3 = AutoKenEnabled and Color3.fromRGB(25, 150, 80) or Color3.fromRGB(150, 40, 45)
+end)
+
+-- Only move or collapse this script's own GUI.
+-- Never modify the game's mobile control positions.
+local Expanded = not UIS.TouchEnabled
+local Dragging = false
+local DragInput = nil
+local StartInput = nil
+local StartPosition = nil
+local Moved = false
+
+local function SetExpanded(value)
+    Expanded = value
+    Frame.Size = UDim2.fromOffset(Expanded and 220 or 124, Expanded and 217 or 34)
+    Title.Text = Expanded and "AIMLOCK V2.3 [-]" or "AIMLOCK [+]"
+    for _, item in ipairs({Status, Toggle, InstinctStatus, KenToggle, Close}) do
+        item.Visible = Expanded
+    end
+end
+
+SetExpanded(Expanded)
+
+Title.InputBegan:Connect(function(input)
+    if Dragging then return end
+    if input.UserInputType ~= Enum.UserInputType.Touch
+        and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+    Dragging = true
+    DragInput = input
+    StartInput = input.Position
+    StartPosition = Frame.AbsolutePosition
+    Moved = false
+end)
+
+local dragConnection = UIS.InputChanged:Connect(function(input)
+    if not Dragging then return end
+    if DragInput.UserInputType == Enum.UserInputType.Touch then
+        if input ~= DragInput then return end
+    elseif input.UserInputType ~= Enum.UserInputType.MouseMovement then
+        return
+    end
+    local delta = input.Position - StartInput
+    if delta.Magnitude < 8 and not Moved then return end
+    Moved = true
+    local area = GUI.AbsoluteSize
+    local size = Frame.AbsoluteSize
+    local x = math.clamp(StartPosition.X + delta.X, 0, math.max(0, area.X - size.X))
+    local y = math.clamp(StartPosition.Y + delta.Y, 0, math.max(0, area.Y - size.Y))
+    Frame.AnchorPoint = Vector2.zero
+    Frame.Position = UDim2.fromOffset(x, y)
+end)
+
+local endConnection = UIS.InputEnded:Connect(function(input)
+    if not Dragging then return end
+    if input ~= DragInput then return end
+    Dragging = false
+    DragInput = nil
+    if not Moved then
+        SetExpanded(not Expanded)
+        local area = GUI.AbsoluteSize
+        local size = Frame.AbsoluteSize
+        local p = Frame.AbsolutePosition
+        Frame.AnchorPoint = Vector2.zero
+        Frame.Position = UDim2.fromOffset(
+            math.clamp(p.X, 0, math.max(0, area.X - size.X)),
+            math.clamp(p.Y, 0, math.max(0, area.Y - size.Y))
+        )
+    end
+end)
+
+GUI.Destroying:Connect(function()
+    dragConnection:Disconnect()
+    endConnection:Disconnect()
 end)
 
 local function SetKenStatus(message)
