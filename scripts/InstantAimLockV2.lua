@@ -1,6 +1,5 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local UIS = game:GetService("UserInputService")
 
 local LP = Players.LocalPlayer
 local PG = LP:WaitForChild("PlayerGui")
@@ -21,7 +20,7 @@ GUI.ResetOnSpawn = false
 GUI.Parent = PG
 
 local Frame = Instance.new("Frame", GUI)
-Frame.Size = UDim2.fromOffset(220, 181)
+Frame.Size = UDim2.fromOffset(220, 217)
 Frame.Position = UDim2.new(1, -235, 0.3, 0)
 Frame.BackgroundColor3 = Color3.fromRGB(18, 18, 25)
 
@@ -30,7 +29,7 @@ Instance.new("UICorner", Frame)
 local Title = Instance.new("TextLabel", Frame)
 Title.Size = UDim2.new(1, 0, 0, 30)
 Title.BackgroundTransparency = 1
-Title.Text = "INSTANT AIMLOCK V2.1"
+Title.Text = "INSTANT AIMLOCK V2.2"
 Title.TextColor3 = Color3.fromRGB(170, 130, 255)
 Title.TextSize = 16
 
@@ -53,7 +52,7 @@ Instance.new("UICorner", Toggle)
 
 local Close = Instance.new("TextButton", Frame)
 Close.Size = UDim2.new(1, -16, 0, 30)
-Close.Position = UDim2.fromOffset(8, 143)
+Close.Position = UDim2.fromOffset(8, 179)
 Close.BackgroundColor3 = Color3.fromRGB(40, 40, 55)
 Close.TextColor3 = Color3.new(1, 1, 1)
 Close.Text = "CHIUDI"
@@ -82,37 +81,58 @@ InstinctStatus.TextSize = 12
 InstinctStatus.TextWrapped = true
 InstinctStatus.Text = "Istinto: in attesa"
 
-local AttemptedCharacter = nil
+local CollectionService = game:GetService("CollectionService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local AutoKenEnabled = true
+local RetryInterval = 1
 
-local function AutoInstinct()
-    local Character = LP.Character
-    if not Character or Character == AttemptedCharacter then return end
-    if not GetRoot(LP) or UIS:GetFocusedTextBox() then return end
-    AttemptedCharacter = Character
+local KenToggle = Instance.new("TextButton", Frame)
+KenToggle.Size = UDim2.new(1, -16, 0, 30)
+KenToggle.Position = UDim2.fromOffset(8, 143)
+KenToggle.TextColor3 = Color3.new(1, 1, 1)
+KenToggle.BackgroundColor3 = Color3.fromRGB(25, 150, 80)
+KenToggle.Text = "AUTO ISTINTO: ON"
+Instance.new("UICorner", KenToggle)
+KenToggle.Activated:Connect(function()
+    AutoKenEnabled = not AutoKenEnabled
+    KenToggle.Text = AutoKenEnabled and "AUTO ISTINTO: ON" or "AUTO ISTINTO: OFF"
+    KenToggle.BackgroundColor3 = AutoKenEnabled and Color3.fromRGB(25, 150, 80) or Color3.fromRGB(150, 40, 45)
+end)
 
-    task.spawn(function()
-        if not Enabled or not GUI.Parent or LP.Character ~= Character then
-            if AttemptedCharacter == Character then
-                AttemptedCharacter = nil
-            end
-            return
-        end
-
-        local ok, err = pcall(function()
-            local vim = game:GetService("VirtualInputManager")
-            vim:SendKeyEvent(true, Enum.KeyCode.E, false, game)
-            RunService.Heartbeat:Wait()
-            vim:SendKeyEvent(false, Enum.KeyCode.E, false, game)
-        end)
-
-        if not GUI.Parent then return end
-        InstinctStatus.Text = ok and "Istinto: E inviato"
-            or "Istinto: input non supportato"
-        if not ok then
-            warn("[InstantAimLock] Auto Instinct: " .. tostring(err))
-        end
-    end)
+local function SetKenStatus(message)
+    if GUI.Parent and InstinctStatus.Text ~= message then
+        InstinctStatus.Text = message
+    end
 end
+
+task.spawn(function()
+    while GUI.Parent do
+        if AutoKenEnabled then
+            local character = LP.Character
+            if character and GetRoot(LP) then
+                if CollectionService:HasTag(character, "Ken") then
+                    SetKenStatus("Istinto: ATTIVO")
+                else
+                    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+                    local remote = remotes and remotes:FindFirstChild("CommE")
+                    if remote and remote:IsA("RemoteEvent") then
+                        local ok = pcall(function()
+                            remote:FireServer("Ken", true)
+                        end)
+                        SetKenStatus(ok and "Istinto: richiesta ON" or "Istinto: errore invio")
+                    else
+                        SetKenStatus("Istinto: CommE non disponibile")
+                    end
+                end
+            else
+                SetKenStatus("Istinto: attesa respawn")
+            end
+        else
+            SetKenStatus("Istinto AUTO: OFF")
+        end
+        task.wait(RetryInterval)
+    end
+end)
 
 local function GetNearestTarget()
     local MyRoot = GetRoot(LP)
@@ -170,8 +190,6 @@ RunService:BindToRenderStep(
     Enum.RenderPriority.Camera.Value + 1,
     function()
         if not Enabled then return end
-
-        AutoInstinct()
 
         local Target, Root, Distance = GetNearestTarget()
         local Camera = workspace.CurrentCamera
