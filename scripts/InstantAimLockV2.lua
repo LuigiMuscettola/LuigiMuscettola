@@ -33,7 +33,7 @@ local Title = Instance.new("TextButton", Frame)
 Title.AutoButtonColor = false
 Title.Size = UDim2.new(1, 0, 0, 30)
 Title.BackgroundTransparency = 1
-Title.Text = "INSTANT AIMLOCK V2.3"
+Title.Text = "INSTANT AIMLOCK V2.4"
 Title.TextColor3 = Color3.fromRGB(170, 130, 255)
 Title.TextSize = 16
 
@@ -88,7 +88,7 @@ InstinctStatus.Text = "Istinto: in attesa"
 local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local AutoKenEnabled = true
-local RetryInterval = 1
+local CheckKen
 
 local KenToggle = Instance.new("TextButton", Frame)
 KenToggle.Size = UDim2.new(1, -16, 0, 30)
@@ -99,6 +99,7 @@ KenToggle.Text = "AUTO ISTINTO: ON"
 Instance.new("UICorner", KenToggle)
 KenToggle.Activated:Connect(function()
     AutoKenEnabled = not AutoKenEnabled
+    if CheckKen then CheckKen() end
     KenToggle.Text = AutoKenEnabled and "AUTO ISTINTO: ON" or "AUTO ISTINTO: OFF"
     KenToggle.BackgroundColor3 = AutoKenEnabled and Color3.fromRGB(25, 150, 80) or Color3.fromRGB(150, 40, 45)
 end)
@@ -115,7 +116,7 @@ local Moved = false
 local function SetExpanded(value)
     Expanded = value
     Frame.Size = UDim2.fromOffset(Expanded and 220 or 124, Expanded and 217 or 34)
-    Title.Text = Expanded and "AIMLOCK V2.3 [-]" or "AIMLOCK [+]"
+    Title.Text = Expanded and "AIMLOCK V2.4 [-]" or "AIMLOCK [+]"
     for _, item in ipairs({Status, Toggle, InstinctStatus, KenToggle, Close}) do
         item.Visible = Expanded
     end
@@ -181,34 +182,95 @@ local function SetKenStatus(message)
     end
 end
 
-task.spawn(function()
-    while GUI.Parent do
-        if AutoKenEnabled then
-            local character = LP.Character
-            if character and GetRoot(LP) then
-                if CollectionService:HasTag(character, "Ken") then
-                    SetKenStatus("Istinto: ATTIVO")
-                else
-                    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-                    local remote = remotes and remotes:FindFirstChild("CommE")
-                    if remote and remote:IsA("RemoteEvent") then
-                        local ok = pcall(function()
-                            remote:FireServer("Ken", true)
-                        end)
-                        SetKenStatus(ok and "Istinto: richiesta ON" or "Istinto: errore invio")
-                    else
-                        SetKenStatus("Istinto: CommE non disponibile")
-                    end
-                end
-            else
-                SetKenStatus("Istinto: attesa respawn")
-            end
-        else
-            SetKenStatus("Istinto AUTO: OFF")
-        end
-        task.wait(RetryInterval)
+-- Reactive controller; no fixed wait before the first activation.
+local kenConnections = {}
+local lastCharacter = nil
+local nextAttempt = 0
+local attempts = 0
+local alive = true
+
+local function Track(connection)
+    table.insert(kenConnections, connection)
+end
+
+local function ResetKenAttempt()
+    nextAttempt = 0
+    attempts = 0
+end
+
+CheckKen = function()
+    if not alive or not GUI.Parent then return end
+    if not AutoKenEnabled then
+        SetKenStatus("Istinto AUTO: OFF")
+        return
     end
+
+    local character = LP.Character
+    if character ~= lastCharacter then
+        lastCharacter = character
+        ResetKenAttempt()
+    end
+    if not character or not GetRoot(LP) then
+        SetKenStatus("Istinto: attesa respawn")
+        return
+    end
+
+    if CollectionService:HasTag(character, "Ken") then
+        ResetKenAttempt()
+        SetKenStatus("Istinto: ATTIVO")
+        return
+    end
+
+    local now = os.clock()
+    if now < nextAttempt then return end
+
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    local remote = remotes and remotes:FindFirstChild("CommE")
+    if not remote or not remote:IsA("RemoteEvent") then
+        nextAttempt = now + 0.5
+        SetKenStatus("Istinto: remoto non disponibile")
+        return
+    end
+
+    -- Bound retries when the server does not confirm activation.
+    attempts = attempts + 1
+    nextAttempt = now + (attempts <= 4 and 0.25 or 0.5)
+
+    local ok = pcall(function()
+        remote:FireServer("Ken", true)
+    end)
+    SetKenStatus(ok and "Istinto: attesa conferma" or "Istinto: errore invio")
+end
+
+Track(CollectionService:GetInstanceAddedSignal("Ken"):Connect(function(instance)
+    if instance == LP.Character then
+        CheckKen()
+    end
+end))
+
+Track(CollectionService:GetInstanceRemovedSignal("Ken"):Connect(function(instance)
+    if instance == LP.Character then
+        ResetKenAttempt()
+        CheckKen()
+    end
+end))
+
+Track(LP.CharacterAdded:Connect(function()
+    ResetKenAttempt()
+    CheckKen()
+end))
+
+Track(RunService.Heartbeat:Connect(CheckKen))
+
+GUI.Destroying:Connect(function()
+    alive = false
+    for _, connection in ipairs(kenConnections) do
+        connection:Disconnect()
+    end
+    table.clear(kenConnections)
 end)
+
+CheckKen()
 
 local function GetNearestTarget()
     local MyRoot = GetRoot(LP)
